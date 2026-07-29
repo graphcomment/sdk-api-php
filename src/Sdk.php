@@ -1,0 +1,316 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * GraphComment API PHP SDK — server-to-server wrapper.
+ *
+ * @copyright Semiologic
+ * @license MIT
+ */
+
+namespace Graphcomment;
+
+use GuzzleHttp\Client;
+use GuzzleHttp\Exception\GuzzleException;
+
+class Sdk
+{
+    private string $gcPublic;
+
+    private string $gcSecret;
+
+    private string $dir = 'https://api.graphcomment.com/api';
+
+    private ?Client $client = null;
+
+    public function __construct(string $GC_PUBLIC, string $GC_SECRET)
+    {
+        $this->setGcPublic($GC_PUBLIC);
+        $this->setGcSecret($GC_SECRET);
+    }
+
+    public function getGcPublic(): string
+    {
+        return $this->gcPublic;
+    }
+
+    public function setGcPublic(string $gcPublic): void
+    {
+        $this->gcPublic = $gcPublic;
+    }
+
+    public function getGcSecret(): string
+    {
+        return $this->gcSecret;
+    }
+
+    public function setGcSecret(string $gcSecret): void
+    {
+        $this->gcSecret = $gcSecret;
+    }
+
+    public function getDir(): string
+    {
+        return $this->dir;
+    }
+
+    /**
+     * Override the API base URL (e.g. to target a test environment).
+     */
+    public function setDir(string $dir): void
+    {
+        $this->dir = rtrim($dir, '/');
+    }
+
+    /**
+     * Register a user on GraphComment.
+     *
+     * @param string $username required, unique per site
+     * @param string $email    required, unique (stored lowercased)
+     * @param string $language optional, ISO 639-1 code (2 letters), default "en"
+     * @param string $picture  optional, full URL only
+     *
+     * @return string JSON body: {"gc_id": "...", "do_sync": <timestamp>}.
+     *                The stored username may differ from the requested one
+     *                (uniqueness suffixing). Validation errors come back with
+     *                HTTP 409 and an error body.
+     *
+     * @throws GuzzleException on network failure
+     * @throws \JsonException  if the payload is not valid UTF-8
+     */
+    public function registerUser(string $username, string $email, string $language = 'en', string $picture = ''): string
+    {
+        return $this->request('POST', '/pub/sso/registerUser', [
+            'username' => $username,
+            'email' => $email,
+            'language' => $language,
+            'picture' => $picture,
+        ]);
+    }
+
+    /**
+     * Authenticate a user and get GraphComment JWT tokens.
+     *
+     * @return string JSON body: {"token": "...", "refreshToken": "..."} —
+     *                or a 404 error body if the gc_id is unknown.
+     *
+     * @throws GuzzleException on network failure
+     * @throws \JsonException  if the payload is not valid UTF-8
+     */
+    public function loginUser(string $gc_id): string
+    {
+        return $this->request('POST', '/pub/sso/loginUser', ['gc_id' => $gc_id]);
+    }
+
+    /**
+     * Get the information stored on GraphComment for a user.
+     *
+     * @return string JSON body: {"gc_id", "username", "email", "language",
+     *                "picture", "do_sync"}. Note: if the stored picture is an
+     *                absolute URL (the case when it was set through
+     *                registerUser/updateUser), the API returns picture as an
+     *                empty string.
+     *
+     * @throws GuzzleException on network failure
+     * @throws \JsonException  if the payload is not valid UTF-8
+     */
+    public function getUser(string $gc_id): string
+    {
+        return $this->request('GET', '/pub/sso/getUser', ['gc_id' => $gc_id]);
+    }
+
+    /**
+     * Update a user's information on GraphComment.
+     *
+     * Always provide all five fields: the server compares each field with the
+     * stored profile, and (known API limitation) the email is only taken into
+     * account when the picture value is at least 5 characters long.
+     *
+     * @return string JSON body: {"gc_id", "do_sync", "res": "updated"} or
+     *                {"gc_id", "res": "nothing updated"}.
+     *
+     * @throws GuzzleException on network failure
+     * @throws \JsonException  if the payload is not valid UTF-8
+     */
+    public function updateUser(string $gc_id, string $username, string $email, string $language, string $picture): string
+    {
+        return $this->request('PUT', '/pub/sso/updateUser', [
+            'gc_id' => $gc_id,
+            'username' => $username,
+            'email' => $email,
+            'language' => $language,
+            'picture' => $picture,
+        ]);
+    }
+
+    /**
+     * Request the deletion of a user's profile on this site.
+     *
+     * The deletion is asynchronous: the API answers with the plain-text body
+     * "ok" (not JSON) as soon as the request is queued — it means "deletion
+     * request registered", not "deleted". An unknown gc_id yields an HTTP 500
+     * error body.
+     *
+     * @return string plain-text body "ok", or an error body
+     *
+     * @throws GuzzleException on network failure
+     * @throws \JsonException  if the payload is not valid UTF-8
+     */
+    public function deleteUser(string $gc_id): string
+    {
+        return $this->request('DELETE', '/pub/sso/deleteProfileByGcId', ['gc_id' => $gc_id]);
+    }
+
+    /**
+     * Get the number of comments of a thread.
+     *
+     * @param string $url full URL of the page (required)
+     * @param string $uid unique id of the thread (optional)
+     *
+     * @return string JSON body: {"count": <number>}. Caveat: an unknown thread
+     *                AND an internal server error both come back as
+     *                {"count": 0} — a zero count is not a guarantee.
+     *
+     * @throws GuzzleException on network failure
+     * @throws \JsonException  if the payload is not valid UTF-8
+     */
+    public function countComments(string $url, string $uid = ''): string
+    {
+        return $this->request('GET', '/pub/sso/numberOfComments', [
+            'url' => $url,
+            'uid' => $uid,
+        ]);
+    }
+
+    /**
+     * Read a thread through the signed SSO transport.
+     *
+     * Despite its historical name, on this transport the API does NOT return
+     * a JSON-LD document: the response is the standard thread object (same as
+     * the thread read endpoint — documented server-side as an alias).
+     *
+     * WARNING: do not call this method in a loop or from a scheduled job —
+     * each call currently counts as a thread view in your audience stats and
+     * can overwrite the thread's stored page title (server-side issue, fix
+     * planned).
+     *
+     * @param string $url    full URL of the page (required)
+     * @param string $uid    unique id of the thread (optional)
+     * @param string $pageId page id of the thread (optional, GraphDebate —
+     *                       integer Page id as a string; unknown ids are
+     *                       silently ignored)
+     *
+     * @return string JSON body: the thread object (not JSON-LD)
+     *
+     * @throws GuzzleException on network failure
+     * @throws \JsonException  if the payload is not valid UTF-8
+     */
+    public function getThreadJsonLdFormat(string $url, string $uid = '', string $pageId = ''): string
+    {
+        return $this->request('GET', '/pub/sso/thread-jsonld', [
+            'url' => $url,
+            'uid' => $uid,
+            'page_id' => $pageId,
+        ]);
+    }
+
+    /**
+     * Export the site's comments, batch by batch.
+     *
+     * Each call returns at most 50 comments (20 root comments + 30 replies).
+     * Loop: call exportComments(), import the batch into your system, confirm
+     * it with exportConfirmComments() (confirmation is what moves the export
+     * cursor forward), and repeat until the returned list is empty.
+     *
+     * Caveat: an empty list does not distinguish "no data left" from an
+     * internal server error (the API answers {"comments": []} with HTTP 200 in
+     * both cases) — so the loop also stops silently on a server-side failure.
+     * The endpoint also adds an artificial ~300 ms latency to each call.
+     *
+     * @return string JSON body: {"comments": [ ... ]}
+     *
+     * @throws GuzzleException on network failure
+     */
+    public function exportComments(): string
+    {
+        return $this->request('GET', '/pub/export-comments', 'key');
+    }
+
+    /**
+     * Confirm the import of a batch of exported comments.
+     *
+     * @param array $commentIds the "_id" values of the comments you imported
+     *
+     * @return string JSON body: [{"_id": "...", "result": "ok"|"ko", ...}].
+     *                An empty $commentIds array returns "[]" immediately
+     *                without any HTTP call (the API never answers an empty
+     *                confirmation — the request would hang until timeout).
+     *
+     * @throws GuzzleException on network failure
+     * @throws \JsonException  if the payload is not valid UTF-8
+     */
+    public function exportConfirmComments(array $commentIds): string
+    {
+        // Re-index: a non-list array (e.g. filtered) would be JSON-encoded as
+        // an object, which the API never answers — same hang as the empty case.
+        $commentIds = array_values($commentIds);
+
+        if ($commentIds === []) {
+            return '[]';
+        }
+
+        return $this->request('POST', '/pub/export-comments', $commentIds);
+    }
+
+    /**
+     * Perform a signed API call and return the raw response body.
+     *
+     * The body is returned whatever the HTTP status: error bodies carry an
+     * "err" or "gcCode" field (see README, "Error handling").
+     */
+    private function request(string $method, string $path, array|string $data): string
+    {
+        $res = $this->httpClient()->request($method, $this->buildUrl($path, $data), [
+            'http_errors' => false,
+            'timeout' => 5,
+        ]);
+
+        return (string) $res->getBody();
+    }
+
+    /**
+     * Build a signed URL: <dir><path>/pubkey/<public key>?key=<ssoData>.
+     *
+     * The ssoData is percent-encoded: it contains spaces, and its base64 part
+     * may contain "+" which would otherwise be decoded as a space by the
+     * server (historical cause of intermittent 403).
+     */
+    private function buildUrl(string $path, array|string $data): string
+    {
+        return $this->getDir() . $path . '/pubkey/' . $this->getGcPublic()
+            . '?key=' . rawurlencode($this->generateSsoData($data));
+    }
+
+    /**
+     * Generate the signed ssoData token:
+     * base64(json) + ' ' + hex(HMAC-SHA1(message + ' ' + timestamp, secret)) + ' ' + timestamp
+     *
+     * The signature is valid for about 3 minutes (URL transport).
+     *
+     * @throws \JsonException if $data cannot be encoded (e.g. non-UTF-8 input)
+     */
+    private function generateSsoData(array|string $data): string
+    {
+        $message = base64_encode(json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+        $timestamp = time();
+        $signature = hash_hmac('sha1', $message . ' ' . $timestamp, $this->getGcSecret());
+
+        return $message . ' ' . $signature . ' ' . $timestamp;
+    }
+
+    private function httpClient(): Client
+    {
+        return $this->client ??= new Client();
+    }
+}

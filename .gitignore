@@ -6,3 +6,6 @@ vendor/
 *.lock
 .DS_Store
 test/
+.phpunit.cache/
+.phpunit.result.cache
+phpunit.xml

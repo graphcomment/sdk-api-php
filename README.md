@@ -1,187 +1,173 @@
-[![Scrutinizer Code Quality](https://scrutinizer-ci.com/g/graphcomment/sdk-api-php/badges/quality-score.png?b=master)](https://scrutinizer-ci.com/g/graphcomment/sdk-api-php/?branch=master)
-[![Build Status](https://scrutinizer-ci.com/g/graphcomment/sdk-api-php/badges/build.png?b=master)](https://scrutinizer-ci.com/g/graphcomment/sdk-api-php/build-status/master)
+# GraphComment PHP SDK
 
-#Graphcomment SDK API PHP version 2.3.2
+Server-to-server PHP wrapper for the [GraphComment](https://graphcomment.com) API: register and authenticate your users on GraphComment (unidirectional SSO), read and update their profile, count a thread's comments, get a thread's JSON-LD, and export your site's comments back into your own database.
 
-install with composer :
+```bash
+composer require graphcomment/sdk-api-php
+```
 
-`composer require graphcomment/sdk-api-php`
+**Requirements:** PHP 8.1+, a GraphComment account with a paid plan, and your site's SSO key pair.
 
-- The Wrapper use the last version of Guzzle.
+## Getting your keys
 
-- To use the PHP Wrapper you must create an account on Graphcomment.com and subscribe a paid plan.
+In the GraphComment back-office (administrator access):
 
-With this wrapper you will be able to :
+1. Enable SSO in **Settings → Authentication**.
+2. Read your keys in **Setup → Single Sign On**:
+   - your **SSO public key** — identifies your site in every call;
+   - your **SSO private key** — signs every call. **It must never leave your server.**
 
-- Register automatically a new User on GraphComment whenever he subscribe on your website.
-- Connect a user to GraphComment when he logs in to your website.
-- Get the user information saved in graphcomment.
-- Update the user information from your system to graphcomment.
-- Get the count of comments active on a thread.
+## Quick start
 
-Example of implementation :
+```php
+use Graphcomment\Sdk;
 
-`$client = new Sdk(GC_PUBLIC_KEY, GC_SECRET_KEY);`
+$client = new Sdk(GC_SSO_PUBLIC_KEY, GC_SSO_PRIVATE_KEY);
 
-after theses lines, you call the functions.
+// Register a user (do this when they sign up on your site)
+$response = $client->registerUser('username', 'user@example.com', 'fr', '');
+// → {"gc_id": "...", "do_sync": 1690000000000}
+// Store gc_id and do_sync in your database.
+```
 
-- register a User
+The SDK targets `https://api.graphcomment.com/api` by default. To point at another environment (e.g. a test platform), use `setDir()` — no code change needed:
 
-`$client->registerUser('username', 'email', 'fr', 'https://graphcomment.com/image.jpg');`
+```php
+$client->setDir('https://dev.graphcomment.com/api');
+```
 
-This function return a json file containing its "gc_id" that must be save in your database to authenticate a user that is logging in and do_sync date of synchronisation to save too.
+## Upgrading from 2.x — what changes
 
-- login a User, this function return the token JWT as JSON that you must save in localStorage to authenticate Graphcomment.
+v3.0.0 is a **breaking release**:
 
-`$client->loginUser('gc_id');`
+- **PHP 8.1+ and Guzzle 7 are required** (was PHP 5.5 / Guzzle 6).
+- **The default API host is now `api.graphcomment.com`** (was `graphcomment.com`). Both currently serve the API; `api.` is the maintained reference. Use `setDir()` if you need to pin the old host.
+- **Autoloading is PSR-4** and the class file is now `src/Sdk.php`. The class name is unchanged: `Graphcomment\Sdk`.
+- **Methods now return a `string`** (the raw response body). Previously they returned a PSR-7 stream object that you had to cast — if you already did `(string) $result` or `echo $result`, nothing changes.
+- **Parameters are strictly typed**: passing `null` where 2.x tolerated it (e.g. an absent avatar) now throws a `TypeError` — pass an empty string instead.
+- **Signature encoding fix**: the signed token is now percent-encoded in the URL. The 2.x SDK could fail intermittently with a 403 whenever the base64 payload contained a `+` character.
+- **`exportConfirmComments([])` no longer hangs**: an empty confirmation now returns `"[]"` immediately without calling the API (the server never answers an empty confirmation).
 
-to save in localStorage the gc_token, call this url in an iframe with 0px width, 0px width of user to authenticate him => https://graphcomment.com/fr/auth.html?gc_token=[TOKEN-without-JWT-only-token]
+## How authentication works
 
-to destroy session localStorage, call this url in an iframe with 0px width, 0px width of user => https://graphcomment.com/fr/destroy.html
-
-Example : 
-
-Connexion :
-
-`<iframe src="https://graphcomment.com/fr/auth.html?gc_token=eyJhbGciOiJIUzI1NiIsInR5cCI6kpXVCJ9.eyJfaWQiOiI1OGY5ZjQ5OTk3NzkwOTBkODYyMDgwOTIiLCJ1c2VybmFtZSI6ImRhdmlkIGRqaWFuIiwiZW1haWwiOiJzaXJiYWxkdXJAZ21haWwuY29tIiwiZmFjZWJvb2tfaWQiOiIxMDE1NDE3Mjk2NzQ1MTQ5MSIsImdvb2dsZV9pZCI6IjExNjEwMTAxNzgxODA3MjI5MDk0OCIsInJvbGUiOJ1c2VyIiwicGljdHVyZSI6Ii9pbWFnZXMvYXZhdGFyXzMucG5nIiwibGFuZ3VhZ2UiOiJmciIsImZyb21fd2Vic2l0ZSI6IjU4MWQyMTlmOGRmY2EwMzlhY2MMGZiZiIsInZhbGlkYXRpb24iOnt9LCJpYXQiOjE0OTk2ODYxMjIsImV4cCI6MTUwMjI3ODEyMn0.YyiANmL4-wzu1XGak1SbBmywZOWLHwjYsXtBW-Ikqx4
-" frameborder="0" style="width:0px;height:0px;"></iframe>`
-
-Disconnection :
-
-`<iframe src="https://graphcomment.com/fr/destroy.html" frameborder="0" style="width:0px;height:0px;"></iframe>`
-
-- Get last informations from a user
-
-`$client->getUser('gc_id');`
-
-get user's informations, return a JSON.
+Every call carries a signed token (`ssoData`) in the URL query string:
 
 ```
-{
-	gc_id: 'gc_id',
-	username: 'username',
-	email: 'email@email.com',
-	language : 'en',
-	picture : 'https://graphcomment.com/image.jpg',
-	do_sync : date of synchronisation
-}
+base64(json) + ' ' + hex(hmac_sha1(message + ' ' + timestamp, private_key)) + ' ' + timestamp
 ```
-- Update a User on Graphcomment
 
-`$client->updateUser('gc_id', 'username', 'email', 'fr', 'https://graphcomment.com/image.jpg');`
+- The signature is **valid for about 3 minutes**. The SDK signs each call with the current time, so this only matters if your server clock drifts: a drift of more than 3 minutes makes every call fail with `401 {"gcCode": 410, "msg": "route need authentication - route expired"}`.
+- A wrong public key → `401 {"gcCode": 410, "msg": "the public key you provided is invalid"}`.
+- A wrong private key → `403 {"err": "sso data you provided is invalid, ..."}`.
 
-return do_sync date and gc_id with state 'updated'
+> **Note on the transport.** As a general rule, never put `ssoData` in a URL exposed to a browser (it ends up in logs and history). This SDK's server-to-server channel uses the URL query string as an assumed legacy of the existing API contract — it is acceptable here because the URL never transits through a user's browser, but don't reproduce this pattern in front-end code.
 
-- Count Comments of a thread
+## Error handling
 
-`$client->countCommentscountComments('https://graphcomment.com/thread.html', 'content123');`
+Methods return the **raw response body whatever the HTTP status** (network failures throw a `GuzzleHttp\Exception\GuzzleException`, and a non-UTF-8 payload throws a `JsonException`).
 
-- Export Comments to synchronise with your databases
+Error bodies are **not uniform**: authentication errors are JSON objects carrying an `err` or `gcCode` field, but a rejected registration (HTTP 409) can be a **plain-text body** (e.g. `field email is required`), and a deletion of an unknown user (HTTP 500) is a JSON-encoded string. The reliable pattern is therefore to check for the **field you expect**, not for the absence of an error field:
 
-This query is limited by 100 comments for each query. 
-
-`$client->exportComments();`
-
-list 100 comments in json array :
-
-```
-{
-    comments : [
-     {
-         "cached_author": {
-           "username": "gc",
-           "email": "grdnlndn@gmail.com"
-         },
-         "guest": false,
-         "status": "approved",
-         "spam": false,
-         "_id": "5cb0621843647e1332eba194",
-         "content": "test from GC 7",
-         "thread": {
-           "_id": "5c790ace3f227b1ac45a29b7",
-           "url": "http://localhost:8080/?p=5",
-           "page_title": "Article with GC",
-           "guid": "http://localhost:8080/?p=5",
-           "uid": "5"
-         },
-         "author": {
-           "profiles": [
-             {
-               "language": "fr",
-               "_id": "5c790acd3f227b1ac45a29b6",
-               "username": "gc",
-               "email": "grdnlndn@gmail.com",
-               "uid": "1"
-             }
-           ],
-           "_id": "59c0cd87740e0704dba1cf6b"
-         },
-         "ip": "176.164.57.27",
-         "edited_at": "2019-04-12T10:02:00.376Z",
-         "created_at": "2019-04-12T10:02:00.343Z"
-       },
-       {
-           "cached_author": {
-             "username": "gc",
-             "email": "grdnlndn@gmail.com"
-           },
-           "guest": false,
-           "status": "deleted",
-           "spam": false,
-           "_id": "5cb0621843647e1332eba194",
-           "content": "test from GC 7",
-           "thread": {
-             "_id": "5c790ace3f227b1ac45a29b7",
-             "url": "http://localhost:8080/?p=5",
-             "page_title": "Article with GC",
-             "guid": "http://localhost:8080/?p=5",
-             "uid": "5"
-           },
-           "author": {
-             "profiles": [
-               {
-                 "language": "fr",
-                 "_id": "5c790acd3f227b1ac45a29b6",
-                 "username": "gc",
-                 "email": "grdnlndn@gmail.com",
-                 "uid": "1"
-               }
-             ],
-             "_id": "59c0cd87740e0704dba1cf6b"
-           },
-           "ip": "176.164.57.27",
-           "edited_at": "2019-04-12T10:02:00.376Z",
-           "created_at": "2019-04-12T10:02:00.343Z"
-         }
-     
-    ]
+```php
+$data = json_decode($client->registerUser($username, $email), true);
+if (!is_array($data) || !isset($data['gc_id'])) {
+    // registration failed — the raw body describes why
 }
 ```
 
-- Valid Import Comments in your system, send us confirmation
+The same applies to every method: `token` for `loginUser`, `gc_id` for `getUser`, `count` for `countComments`, `comments` for `exportComments`, the exact string `ok` for `deleteUser`.
 
-`$client->exportConfirmComments([comment_id1, comment_id2, comment_id3...]);`
+## Methods
 
-This query return a JSON Array of object :
+### registerUser(string $username, string $email, string $language = 'en', string $picture = ''): string
 
+Registers a user on GraphComment. Returns `{"gc_id": "...", "do_sync": ...}` — store both in your database. Notes:
+
+- `email` is required and stored lowercased; `username` is required and may be adjusted server-side for uniqueness (the stored username can differ from the one you sent);
+- `language` is an ISO 639-1 two-letter code (anything else falls back to `en`);
+- `picture` must be a full URL, or empty;
+- validation failures come back with HTTP **409** and an error body.
+
+### loginUser(string $gc_id): string
+
+Authenticates a user and returns `{"token": "...", "refreshToken": "..."}` (GraphComment JWTs used to open an authenticated widget session). An unknown `gc_id` returns a 404 error body.
+
+### getUser(string $gc_id): string
+
+Returns `{"gc_id", "username", "email", "language", "picture", "do_sync"}`. If `do_sync` changed since your last read, re-synchronize the profile in your database.
+
+> **Picture caveat:** if the stored picture is an absolute URL (which is the case when it was set through `registerUser`/`updateUser`), the API returns `picture` as an **empty string** — an avatar URL you send at registration never comes back as-is.
+
+### updateUser(string $gc_id, string $username, string $email, string $language, string $picture): string
+
+Updates the user's profile. Always send **all five fields**: the server compares each field with the stored value, and — known API limitations — the email change is only taken into account when the `picture` value is at least 5 characters long, and the picture itself is only updated when it is at least 10 characters long. Returns `{"gc_id", "do_sync", "res": "updated"}` or `{"gc_id", "res": "nothing updated"}`.
+
+### deleteUser(string $gc_id): string
+
+Requests the deletion of the user's profile on your site. **The deletion is asynchronous**: the API answers with the plain-text body `ok` (not JSON) as soon as the request is queued — it means "deletion request registered", not "already deleted". An unknown `gc_id` yields an HTTP 500 error body.
+
+### countComments(string $url, string $uid = ''): string
+
+Returns `{"count": N}` for the thread matching the page `$url` (and optional `$uid`). Caveat: an unknown thread and an internal server error both return `{"count": 0}` — a zero count is not a guarantee that the thread has no comments.
+
+### getThreadJsonLdFormat(string $url, string $uid = '', string $pageId = ''): string
+
+Reads a thread through the signed transport. **Despite its historical name, this does not return JSON-LD**: on this transport the API responds with the standard thread object (same as the thread read endpoint). `$pageId` is optional and used by GraphDebate (integer page id; unknown ids are silently ignored).
+
+> **Warning:** do not call this method in a loop or from a scheduled job — each call currently counts as a view in your audience statistics and can overwrite the thread's stored page title (server-side issue, fix planned).
+
+### exportComments(): string
+
+Exports your site's comments, batch by batch, to import them into your own database. Returns `{"comments": [...]}` with **at most 50 comments per call** (20 root comments + 30 replies).
+
+The export loop:
+
+```php
+do {
+    $body = json_decode($client->exportComments(), true);
+    if (!is_array($body) || !array_key_exists('comments', $body)) {
+        // authentication error (wrong key, expired signature…) — see "Error handling"
+        throw new RuntimeException('export failed: ' . json_encode($body));
+    }
+    $batch = $body['comments'];
+    foreach ($batch as $comment) {
+        // insert or update the comment in your database
+    }
+    $client->exportConfirmComments(array_column($batch, '_id'));
+} while ($batch !== []);
 ```
-{
-    [
-     {_id : comment_id1, result: 'ok'},
-     {_id : comment_id2, result: 'ko', message:'comment id not found'},
-     {_id : comment_id3, result: 'ok'},
-     
-    ]
-}
+
+A reply can show up in a batch **before its parent has been exported**: in that case its `parent_id` field is absent from the payload — re-attach it on a later run rather than assuming it is a root comment.
+
+Comments come back again on later runs when they changed (status change, edit, account deletion) — do an upsert, not a blind insert. **Confirming each batch with `exportConfirmComments()` is what moves the export cursor forward**: without confirmation, the same comments are returned forever.
+
+> **Failure-mode caveat:** an empty list does not distinguish "no data left" from an internal server error — the API answers `{"comments": []}` with HTTP 200 in both cases, so the loop above also stops silently if something breaks server-side. Don't treat an empty first batch as proof that your site has no comments. Each call also carries an artificial ~300 ms latency.
+
+### exportConfirmComments(array $commentIds): string
+
+Confirms that you imported a batch. Returns a JSON array `[{"_id": "...", "result": "ok"}, ...]` (`result` is `"ko"` with a `message` for malformed ids). An empty `$commentIds` returns `"[]"` immediately, without an HTTP call.
+
+## Privacy note
+
+`getUser` and `exportComments` return your users' **email addresses in clear text**. This flow is reserved to the site owner (every call is signed with your private key), and covers data you already hold as the operator of your own site's accounts.
+
+## Tests
+
+```bash
+composer install
+composer test               # unit tests (offline)
+composer test:integration   # integration tests — set GC_TEST_DIR, GC_TEST_PUBKEY, GC_TEST_SECRET first
 ```
 
-- Get JSON-LD Format From Url and Uid(optionnal) content for SEO
+Without a local PHP, use Docker from the repository root:
 
-`$client->getThreadJsonLdFormat('https://graphcomment.com/thread.html', 'content123');`
+```bash
+docker run --rm -v "$PWD":/app -w /app composer:2 composer install
+docker run --rm -v "$PWD":/app -w /app php:8.3-cli vendor/bin/phpunit --testsuite unit
+```
 
-message is present only if an error exist for a comment upgrade in our database.
+Integration tests must target a **test environment** (see `setDir()`), never your production site: they create and modify real users.
 
-Comment export returns the comment if it has changed status, or if it has been edited by the user in case of account deletion or normal editing.
-you have to do an update or insert function depending on the case.
+## License
 
-So you can make a job to get all minutes and import the graphcomment comments in your database.
+[MIT](LICENSE)
