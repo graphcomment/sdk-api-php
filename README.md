@@ -108,7 +108,7 @@ Requests the deletion of the user's profile on your site. **The deletion is asyn
 
 ### countComments(string $url, string $uid = ''): string
 
-Returns `{"count": N}` for the thread matching the page `$url` (and optional `$uid`). An unknown thread returns `{"count": 0}`; as of the August 2026 API update, a server-side failure returns HTTP 500 with `{"err": "internal_error"}`, and a call without a usable page identifier (empty `$url` and no `$uid`) returns HTTP 400 with `{"err": "missing_parameter"}` (this client does not throw on HTTP error statuses — check for the `err` key).
+Returns `{"count": N}` for the thread matching the page `$url` (and optional `$uid`). An unknown thread returns `{"count": 0}`; as of the July 2026 API update, a server-side failure returns HTTP 500 with `{"err": "internal_error"}`, and a call without a usable page identifier (empty `$url` and no `$uid`) returns HTTP 400 with `{"err": "missing_parameter"}` (this client does not throw on HTTP error statuses — check for the `err` key).
 
 ### getThreadJsonLdFormat(string $url, string $uid = '', string $pageId = ''): string
 
@@ -142,7 +142,7 @@ A reply can show up in a batch **before its parent has been exported**: in that 
 
 Comments come back again on later runs when they changed (status change, edit, account deletion) — do an upsert, not a blind insert. **Confirming each batch with `exportConfirmComments()` is what moves the export cursor forward**: without confirmation, the same comments are returned forever.
 
-> **Failure handling:** as of the August 2026 API update, an empty list reliably means "no data left" — a server-side failure answers HTTP 500 with `{"err": "internal_error"}` instead of an empty list. This client does not throw on HTTP error statuses: treat a body without a `comments` key as an error (that is what the loop above does). Each call also carries an artificial ~300 ms latency.
+> **Failure handling:** as of the July 2026 API update, an empty list reliably means "no data left" — a server-side failure answers HTTP 500 with `{"err": "internal_error"}` instead of an empty list. This client does not throw on HTTP error statuses: treat a body without a `comments` key as an error (that is what the loop above does). Each call also carries an artificial ~300 ms latency.
 
 ### exportConfirmComments(array $commentIds): string
 

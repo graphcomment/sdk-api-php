@@ -124,8 +124,8 @@ class Sdk
      * Update a user's information on GraphComment.
      *
      * Always provide all five fields: the server compares each field with the
-     * stored profile, and (known API limitation) the email is only taken into
-     * account when the picture value is at least 5 characters long.
+     * stored profile and only applies what changed. Known API limitation: the
+     * picture is only updated when its value is at least 10 characters long.
      *
      * @return string JSON body: {"gc_id", "do_sync", "res": "updated"} or
      *                {"gc_id", "res": "nothing updated"}.
@@ -169,7 +169,7 @@ class Sdk
      * @param string $uid unique id of the thread (optional)
      *
      * @return string JSON body: {"count": <number>}. An unknown thread comes
-     *                back as {"count": 0}. As of the August 2026 API update, a
+     *                back as {"count": 0}. As of the July 2026 API update, a
      *                server-side failure answers HTTP 500 with the body
      *                {"err": "internal_error"}, and a call without a usable
      *                page identifier (empty $url and no $uid) answers HTTP 400
@@ -231,7 +231,7 @@ class Sdk
      * it with exportConfirmComments() (confirmation is what moves the export
      * cursor forward), and repeat until the returned list is empty.
      *
-     * As of the August 2026 API update, an empty list reliably means "no data
+     * As of the July 2026 API update, an empty list reliably means "no data
      * left": a server-side failure answers HTTP 500 with the body
      * {"err": "internal_error"} (earlier deployments answered
      * {"comments": []} with HTTP 200 on failure too). This client does not
