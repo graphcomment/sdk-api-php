@@ -168,9 +168,12 @@ class Sdk
      * @param string $url full URL of the page (required)
      * @param string $uid unique id of the thread (optional)
      *
-     * @return string JSON body: {"count": <number>}. Caveat: an unknown thread
-     *                AND an internal server error both come back as
-     *                {"count": 0} — a zero count is not a guarantee.
+     * @return string JSON body: {"count": <number>}. An unknown thread comes
+     *                back as {"count": 0}. As of the August 2026 API update, a
+     *                server-side failure answers HTTP 500 with the body
+     *                {"err": "internal_error"} (earlier deployments answered
+     *                {"count": 0} on failure too). This client does not throw
+     *                on HTTP error statuses — check for the "err" key.
      *
      * @throws GuzzleException on network failure
      * @throws \JsonException  if the payload is not valid UTF-8
@@ -225,10 +228,12 @@ class Sdk
      * it with exportConfirmComments() (confirmation is what moves the export
      * cursor forward), and repeat until the returned list is empty.
      *
-     * Caveat: an empty list does not distinguish "no data left" from an
-     * internal server error (the API answers {"comments": []} with HTTP 200 in
-     * both cases) — so the loop also stops silently on a server-side failure.
-     * The endpoint also adds an artificial ~300 ms latency to each call.
+     * As of the August 2026 API update, an empty list reliably means "no data
+     * left": a server-side failure answers HTTP 500 with the body
+     * {"err": "internal_error"} (earlier deployments answered
+     * {"comments": []} with HTTP 200 on failure too). This client does not
+     * throw on HTTP error statuses — treat a body without a "comments" key as
+     * an error. The endpoint also adds an artificial ~300 ms latency per call.
      *
      * @return string JSON body: {"comments": [ ... ]}
      *
@@ -246,8 +251,9 @@ class Sdk
      *
      * @return string JSON body: [{"_id": "...", "result": "ok"|"ko", ...}].
      *                An empty $commentIds array returns "[]" immediately
-     *                without any HTTP call (the API never answers an empty
-     *                confirmation — the request would hang until timeout).
+     *                without any HTTP call (the API answers "[]" to an empty
+     *                confirmation since the July 2026 update; the local
+     *                short-circuit just spares a useless round-trip).
      *
      * @throws GuzzleException on network failure
      * @throws \JsonException  if the payload is not valid UTF-8
@@ -255,7 +261,8 @@ class Sdk
     public function exportConfirmComments(array $commentIds): string
     {
         // Re-index: a non-list array (e.g. filtered) would be JSON-encoded as
-        // an object, which the API never answers — same hang as the empty case.
+        // an object, which the API treats as an empty confirmation ("[]") —
+        // the ids it contains would be silently ignored.
         $commentIds = array_values($commentIds);
 
         if ($commentIds === []) {

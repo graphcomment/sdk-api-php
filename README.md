@@ -100,7 +100,7 @@ Returns `{"gc_id", "username", "email", "language", "picture", "do_sync"}`. If `
 
 ### updateUser(string $gc_id, string $username, string $email, string $language, string $picture): string
 
-Updates the user's profile. Always send **all five fields**: the server compares each field with the stored value, and — known API limitations — the email change is only taken into account when the `picture` value is at least 5 characters long, and the picture itself is only updated when it is at least 10 characters long. Returns `{"gc_id", "do_sync", "res": "updated"}` or `{"gc_id", "res": "nothing updated"}`.
+Updates the user's profile. Always send **all five fields**: the server compares each field with the stored value and only applies what changed. Known API limitation: the picture is only updated when its value is at least 10 characters long. Returns `{"gc_id", "do_sync", "res": "updated"}` or `{"gc_id", "res": "nothing updated"}`.
 
 ### deleteUser(string $gc_id): string
 
@@ -108,7 +108,7 @@ Requests the deletion of the user's profile on your site. **The deletion is asyn
 
 ### countComments(string $url, string $uid = ''): string
 
-Returns `{"count": N}` for the thread matching the page `$url` (and optional `$uid`). Caveat: an unknown thread and an internal server error both return `{"count": 0}` — a zero count is not a guarantee that the thread has no comments.
+Returns `{"count": N}` for the thread matching the page `$url` (and optional `$uid`). An unknown thread returns `{"count": 0}`; as of the August 2026 API update, a server-side failure returns HTTP 500 with `{"err": "internal_error"}` instead (this client does not throw on HTTP error statuses — check for the `err` key).
 
 ### getThreadJsonLdFormat(string $url, string $uid = '', string $pageId = ''): string
 
@@ -141,7 +141,7 @@ A reply can show up in a batch **before its parent has been exported**: in that 
 
 Comments come back again on later runs when they changed (status change, edit, account deletion) — do an upsert, not a blind insert. **Confirming each batch with `exportConfirmComments()` is what moves the export cursor forward**: without confirmation, the same comments are returned forever.
 
-> **Failure-mode caveat:** an empty list does not distinguish "no data left" from an internal server error — the API answers `{"comments": []}` with HTTP 200 in both cases, so the loop above also stops silently if something breaks server-side. Don't treat an empty first batch as proof that your site has no comments. Each call also carries an artificial ~300 ms latency.
+> **Failure handling:** as of the August 2026 API update, an empty list reliably means "no data left" — a server-side failure answers HTTP 500 with `{"err": "internal_error"}` instead of an empty list. This client does not throw on HTTP error statuses: treat a body without a `comments` key as an error (that is what the loop above does). Each call also carries an artificial ~300 ms latency.
 
 ### exportConfirmComments(array $commentIds): string
 
