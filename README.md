@@ -36,9 +36,15 @@ The SDK targets `https://api.graphcomment.com/api` by default. To point at anoth
 $client->setDir('https://dev.graphcomment.com/api');
 ```
 
-## Upgrading from 2.x — what changes
+`setDir()` requires an **HTTPS** URL and throws an `InvalidArgumentException` otherwise: the signed token travels in the query string, so a plain-http call would put a valid credential on the wire in clear text.
 
-v3.0.0 is a **breaking release**:
+## Upgrading
+
+### 3.0.x → 3.1.0 — transport hardening
+
+The signed token is a credential carried in the URL, so v3.1.0 closes three ways it could escape. Only one of them can break existing code: **a non-https base URL is now refused** (`InvalidArgumentException`). If you passed `http://…` to `setDir()`, switch to `https://` — that call was putting a usable credential on the wire in clear text. Redirects are no longer followed, and transport errors no longer carry the token. See "Note on the transport" above.
+
+### 2.x → 3.0.0 — breaking release
 
 - **PHP 8.1+ and Guzzle 7 are required** (was PHP 5.5 / Guzzle 6).
 - **The default API host is now `api.graphcomment.com`** (was `graphcomment.com`). Both currently serve the API; `api.` is the maintained reference. Use `setDir()` if you need to pin the old host.
@@ -61,6 +67,12 @@ base64(json) + ' ' + hex(hmac_sha1(message + ' ' + timestamp, private_key)) + ' 
 - A wrong private key → `403 {"err": "sso data you provided is invalid, ..."}`.
 
 > **Note on the transport.** As a general rule, never put `ssoData` in a URL exposed to a browser (it ends up in logs and history). This SDK's server-to-server channel uses the URL query string as an assumed legacy of the existing API contract — it is acceptable here because the URL never transits through a user's browser, but don't reproduce this pattern in front-end code.
+
+Because the token is a credential that lives in the URL, the SDK enforces three rules for you (since v3.1.0):
+
+- **HTTPS only** — `setDir()` rejects any non-https base URL, so the token is never sent in clear text.
+- **No redirect following** — a redirect would hand the query string, hence a usable token, to the target host (and an `https` → `http` hop would expose it). Guzzle's built-in credential protection only covers the `Authorization` header, which does not apply to a token carried in the URL. A redirect is therefore returned to you as-is instead of being followed.
+- **Redacted transport errors** — on a network failure, the token is stripped from both the exception message and the request it carries (`?key=<redacted>`), because that message is what ends up in your logs. Host, path and HTTP method are preserved for debugging.
 
 ## Error handling
 

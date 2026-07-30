@@ -12,7 +12,10 @@ declare(strict_types=1);
 namespace Graphcomment;
 
 use GuzzleHttp\Client;
+use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Exception\GuzzleException;
+use GuzzleHttp\Exception\RequestException;
+use Psr\Http\Message\RequestInterface;
 
 class Sdk
 {
@@ -57,10 +60,24 @@ class Sdk
 
     /**
      * Override the API base URL (e.g. to target a test environment).
+     *
+     * HTTPS is required: the signed token travels in the query string, so a
+     * plain-http call would put a valid credential on the wire in clear text.
+     *
+     * @throws \InvalidArgumentException if $dir is not an https:// URL
      */
     public function setDir(string $dir): void
     {
-        $this->dir = rtrim($dir, '/');
+        $dir = rtrim($dir, '/');
+
+        if (stripos($dir, 'https://') !== 0) {
+            throw new \InvalidArgumentException(
+                'The GraphComment API base URL must use HTTPS: the signed token travels in the URL '
+                . 'and would otherwise be sent in clear text. Got: ' . $dir
+            );
+        }
+
+        $this->dir = $dir;
     }
 
     /**
@@ -283,12 +300,61 @@ class Sdk
      */
     private function request(string $method, string $path, array|string $data): string
     {
-        $res = $this->httpClient()->request($method, $this->buildUrl($path, $data), [
-            'http_errors' => false,
-            'timeout' => 5,
-        ]);
+        try {
+            $res = $this->httpClient()->request($method, $this->buildUrl($path, $data), [
+                'http_errors' => false,
+                'timeout' => 5,
+                // Never follow redirects: the signed token lives in the query
+                // string, so a redirect would hand a valid credential to the
+                // target host (and an https->http hop would put it in clear
+                // text). Guzzle's credential protection only covers the
+                // Authorization *header*, which does not apply here.
+                'allow_redirects' => false,
+            ]);
+        } catch (ConnectException $e) {
+            throw new ConnectException(
+                self::redact($e->getMessage()),
+                self::redactRequest($e->getRequest()),
+                null, // never chain: the original message carries the token
+                $e->getHandlerContext()
+            );
+        } catch (RequestException $e) {
+            throw new RequestException(
+                self::redact($e->getMessage()),
+                self::redactRequest($e->getRequest()),
+                $e->getResponse(),
+                null, // idem
+                $e->getHandlerContext()
+            );
+        }
 
         return (string) $res->getBody();
+    }
+
+    /**
+     * Strip the signed token from a message about to be surfaced (and, in
+     * practice, logged) by the caller. Guzzle builds its exception messages
+     * from the full URI, which carries `?key=<ssoData>` — a credential valid
+     * for about 3 minutes.
+     */
+    private static function redact(string $message): string
+    {
+        // Le `^` couvre le cas d'une query string nue (Uri::getQuery() ne
+        // porte pas le `?` initial) — sans lui, la requête de l'exception
+        // resterait non assainie.
+        return (string) preg_replace('/(^|[?&])(key=)[^\s&]+/i', '$1$2<redacted>', $message);
+    }
+
+    /**
+     * Same redaction on the request carried by the exception: `getRequest()`
+     * is a debugging aid and stays fully useful without the token (method,
+     * host and path are preserved).
+     */
+    private static function redactRequest(RequestInterface $request): RequestInterface
+    {
+        $uri = $request->getUri();
+
+        return $request->withUri($uri->withQuery(self::redact($uri->getQuery())));
     }
 
     /**

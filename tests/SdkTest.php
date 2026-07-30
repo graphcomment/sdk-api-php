@@ -5,8 +5,13 @@ declare(strict_types=1);
 namespace Graphcomment\Tests;
 
 use Graphcomment\Sdk;
+use GuzzleHttp\Client;
+use GuzzleHttp\Handler\MockHandler;
+use GuzzleHttp\HandlerStack;
+use GuzzleHttp\Psr7\Response;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
+use ReflectionProperty;
 
 final class SdkTest extends TestCase
 {
@@ -80,17 +85,90 @@ final class SdkTest extends TestCase
 
     public function testExportConfirmCommentsShortCircuitsOnEmptyArray(): void
     {
-        // The API never answers an empty confirmation (the request would hang
-        // until the client timeout): the SDK must not call it at all. An
-        // unresolvable host guarantees the test fails loudly if it does.
+        // The API answers "[]" to an empty confirmation, but the SDK must not
+        // call it at all. An unresolvable host guarantees the test fails
+        // loudly if it does.
         $sdk = new Sdk('pub', 'sec');
-        $sdk->setDir('http://gc-sdk-test.invalid/api');
+        $sdk->setDir('https://gc-sdk-test.invalid/api');
 
         $start = microtime(true);
         $result = $sdk->exportConfirmComments([]);
 
         $this->assertSame('[]', $result);
         $this->assertLessThan(1.0, microtime(true) - $start);
+    }
+
+    // ── Durcissement v3.1.0 : le jeton signé est un credential (~3 min) qui
+    // voyage dans l'URL. Il ne doit ni partir en clair, ni suivre une
+    // redirection, ni finir dans un message d'erreur (donc dans les logs).
+
+    /**
+     * @dataProvider nonHttpsBaseUrls
+     */
+    public function testSetDirRejectsNonHttpsBaseUrl(string $dir): void
+    {
+        $sdk = new Sdk('pub', 'sec');
+
+        $this->expectException(\InvalidArgumentException::class);
+        $sdk->setDir($dir);
+    }
+
+    public static function nonHttpsBaseUrls(): array
+    {
+        return [
+            'plain http' => ['http://api.graphcomment.com/api'],
+            'uppercase scheme' => ['HTTP://api.graphcomment.com/api'],
+            'scheme-less' => ['api.graphcomment.com/api'],
+        ];
+    }
+
+    public function testSetDirAcceptsHttpsWhateverTheCase(): void
+    {
+        $sdk = new Sdk('pub', 'sec');
+        $sdk->setDir('HTTPS://dev.graphcomment.com/api/');
+
+        $this->assertSame('HTTPS://dev.graphcomment.com/api', $sdk->getDir());
+    }
+
+    public function testConnectionFailureMessageDoesNotLeakTheSignedToken(): void
+    {
+        $sdk = new Sdk('pub', 'my-private-key');
+        $sdk->setDir('https://gc-sdk-test.invalid/api');
+
+        try {
+            $sdk->getUser('gc_probe');
+            $this->fail('an unresolvable host must throw');
+        } catch (\GuzzleHttp\Exception\ConnectException $e) {
+            // Le message est ce que les intégrateurs journalisent.
+            $this->assertStringContainsString('key=<redacted>', $e->getMessage());
+            $this->assertStringNotContainsString('key=eyJ', $e->getMessage());
+            // La requête portée par l'exception est aussi assainie.
+            $this->assertStringNotContainsString('key=eyJ', (string) $e->getRequest()->getUri());
+            // Et aucune exception chaînée ne réintroduit le message d'origine.
+            $this->assertNull($e->getPrevious());
+            // L'hôte et le chemin restent lisibles pour le diagnostic.
+            $this->assertStringContainsString('/pub/sso/getUser/pubkey/pub', (string) $e->getRequest()->getUri());
+        }
+    }
+
+    public function testRedirectIsNotFollowed(): void
+    {
+        // Une redirection transmettrait la query string — donc le jeton — à
+        // l'hôte cible, y compris sur un saut https -> http. Le SDK doit
+        // rendre la 302 telle quelle plutôt que de la suivre.
+        $mock = new MockHandler([
+            new Response(302, ['Location' => 'https://elsewhere.example/'], 'NOT-FOLLOWED'),
+            new Response(200, [], 'FOLLOWED'),
+        ]);
+
+        $sdk = new Sdk('pub', 'sec');
+        $client = new ReflectionProperty(Sdk::class, 'client');
+        $client->setAccessible(true);
+        $client->setValue($sdk, new Client(['handler' => HandlerStack::create($mock)]));
+
+        $this->assertSame('NOT-FOLLOWED', $sdk->getUser('gc_probe'));
+        // La 2e réponse n'a pas été consommée : aucun second saut n'a eu lieu.
+        $this->assertCount(1, $mock);
     }
 
     private function buildUrl(Sdk $sdk, string $path, array|string $data): string
