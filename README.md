@@ -112,9 +112,9 @@ Returns `{"count": N}` for the thread matching the page `$url` (and optional `$u
 
 ### getThreadJsonLdFormat(string $url, string $uid = '', string $pageId = ''): string
 
-Reads a thread through the signed transport. **Despite its historical name, this does not return JSON-LD**: on this transport the API responds with the standard thread object (same as the thread read endpoint). `$pageId` is optional and used by GraphDebate (integer page id; unknown ids are silently ignored).
+Returns the **JSON-LD (schema.org) markup** of a thread, for server-side SEO rendering: a single `NewsArticle` object (with the thread's comments nested under `comment`) for a standard comment thread, or an array of documents (`QAPage`/`DiscussionForumPosting` followed by a `BreadcrumbList`) for a GraphDebate page. `$pageId` is optional and used by GraphDebate (integer page id; unknown ids are silently ignored). This call has no read side effects — it does not count a view in your audience statistics.
 
-> **Warning:** do not call this method in a loop or from a scheduled job — each call currently counts as a view in your audience statistics and can overwrite the thread's stored page title (server-side issue, fix planned).
+> Requires the GraphComment API as of July 2026: earlier server versions answered with the raw thread object instead of JSON-LD on this transport.
 
 ### exportComments(): string
 

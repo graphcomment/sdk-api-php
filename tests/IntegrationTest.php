@@ -148,6 +148,17 @@ final class IntegrationTest extends TestCase
         $this->assertSame(410, $body['gcCode'] ?? null, 'expected gcCode 410, got: ' . json_encode($body));
     }
 
+    public function testGetThreadJsonLdReturnsJsonLd(): void
+    {
+        $body = json_decode($this->sdk->getThreadJsonLdFormat('https://example.com/sdk-jsonld-' . bin2hex(random_bytes(4))), true);
+
+        $this->assertIsArray($body);
+        // Standard thread: single JSON-LD object; GraphDebate page: array of documents.
+        $doc = array_is_list($body) ? ($body[0] ?? []) : $body;
+        $this->assertArrayHasKey('@context', $doc, 'jsonld: ' . json_encode($body));
+        $this->assertStringContainsString('schema.org', (string) $doc['@context']);
+    }
+
     public function testCountCommentsReturnsCount(): void
     {
         $body = json_decode($this->sdk->countComments('https://example.com/some-page'), true);

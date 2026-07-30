@@ -184,16 +184,18 @@ class Sdk
     }
 
     /**
-     * Read a thread through the signed SSO transport.
+     * Get the JSON-LD (schema.org) markup of a thread, for server-side SEO
+     * rendering.
      *
-     * Despite its historical name, on this transport the API does NOT return
-     * a JSON-LD document: the response is the standard thread object (same as
-     * the thread read endpoint — documented server-side as an alias).
+     * Response shape: a single NewsArticle object (with the thread's comments
+     * nested under "comment") for a standard comment thread; an array of
+     * documents (QAPage or DiscussionForumPosting, followed by a
+     * BreadcrumbList) for a GraphDebate page. This call has no read side
+     * effects (it does not count a view in your audience statistics).
      *
-     * WARNING: do not call this method in a loop or from a scheduled job —
-     * each call currently counts as a thread view in your audience stats and
-     * can overwrite the thread's stored page title (server-side issue, fix
-     * planned).
+     * Requires the GraphComment API as of July 2026: earlier server versions
+     * answered with the raw thread object instead of JSON-LD on this
+     * transport.
      *
      * @param string $url    full URL of the page (required)
      * @param string $uid    unique id of the thread (optional)
@@ -201,7 +203,7 @@ class Sdk
      *                       integer Page id as a string; unknown ids are
      *                       silently ignored)
      *
-     * @return string JSON body: the thread object (not JSON-LD)
+     * @return string JSON body: JSON-LD document (object) or array of documents
      *
      * @throws GuzzleException on network failure
      * @throws \JsonException  if the payload is not valid UTF-8
