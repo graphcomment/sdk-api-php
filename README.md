@@ -46,7 +46,7 @@ v3.0.0 is a **breaking release**:
 - **Methods now return a `string`** (the raw response body). Previously they returned a PSR-7 stream object that you had to cast — if you already did `(string) $result` or `echo $result`, nothing changes.
 - **Parameters are strictly typed**: passing `null` where 2.x tolerated it (e.g. an absent avatar) now throws a `TypeError` — pass an empty string instead.
 - **Signature encoding fix**: the signed token is now percent-encoded in the URL. The 2.x SDK could fail intermittently with a 403 whenever the base64 payload contained a `+` character.
-- **`exportConfirmComments([])` no longer hangs**: an empty confirmation now returns `"[]"` immediately without calling the API (the server never answers an empty confirmation).
+- **`exportConfirmComments([])` no longer hangs**: an empty confirmation returns `"[]"` immediately without calling the API (and since the July 2026 server update, the API itself answers `"[]"` instead of hanging).
 
 ## How authentication works
 
@@ -126,7 +126,8 @@ The export loop:
 do {
     $body = json_decode($client->exportComments(), true);
     if (!is_array($body) || !array_key_exists('comments', $body)) {
-        // authentication error (wrong key, expired signature…) — see "Error handling"
+        // authentication error (wrong key, expired signature…) or server
+        // failure ({"err": "internal_error"}) — see "Error handling"
         throw new RuntimeException('export failed: ' . json_encode($body));
     }
     $batch = $body['comments'];
