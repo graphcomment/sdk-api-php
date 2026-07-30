@@ -15,6 +15,7 @@ use GuzzleHttp\Client;
 use GuzzleHttp\Exception\ConnectException;
 use GuzzleHttp\Exception\GuzzleException;
 use GuzzleHttp\Exception\RequestException;
+use GuzzleHttp\Psr7\Uri;
 use Psr\Http\Message\RequestInterface;
 
 class Sdk
@@ -64,20 +65,29 @@ class Sdk
      * HTTPS is required: the signed token travels in the query string, so a
      * plain-http call would put a valid credential on the wire in clear text.
      *
-     * @throws \InvalidArgumentException if $dir is not an https:// URL
+     * @throws \InvalidArgumentException if $dir is not a valid https:// URL
      */
     public function setDir(string $dir): void
     {
-        $dir = rtrim($dir, '/');
+        try {
+            // Parsed here, not at call time: an unparsable base URL would
+            // otherwise surface later as a MalformedUriException carrying the
+            // full signed URL — outside the redaction below.
+            $uri = new Uri(rtrim($dir, '/'));
+        } catch (\InvalidArgumentException) {
+            // The rejected value is deliberately not echoed back: a base URL
+            // may carry userinfo credentials.
+            throw new \InvalidArgumentException('The GraphComment API base URL is not a valid URL.');
+        }
 
-        if (stripos($dir, 'https://') !== 0) {
+        if (strtolower($uri->getScheme()) !== 'https') {
             throw new \InvalidArgumentException(
                 'The GraphComment API base URL must use HTTPS: the signed token travels in the URL '
-                . 'and would otherwise be sent in clear text. Got: ' . $dir
+                . 'and would otherwise be sent in clear text.'
             );
         }
 
-        $this->dir = $dir;
+        $this->dir = (string) $uri;
     }
 
     /**
@@ -316,7 +326,7 @@ class Sdk
                 self::redact($e->getMessage()),
                 self::redactRequest($e->getRequest()),
                 null, // never chain: the original message carries the token
-                $e->getHandlerContext()
+                self::redactContext($e->getHandlerContext())
             );
         } catch (RequestException $e) {
             throw new RequestException(
@@ -324,7 +334,7 @@ class Sdk
                 self::redactRequest($e->getRequest()),
                 $e->getResponse(),
                 null, // idem
-                $e->getHandlerContext()
+                self::redactContext($e->getHandlerContext())
             );
         }
 
@@ -339,10 +349,34 @@ class Sdk
      */
     private static function redact(string $message): string
     {
-        // Le `^` couvre le cas d'une query string nue (Uri::getQuery() ne
-        // porte pas le `?` initial) — sans lui, la requête de l'exception
-        // resterait non assainie.
-        return (string) preg_replace('/(^|[?&])(key=)[^\s&]+/i', '$1$2<redacted>', $message);
+        // Lookbehind plutôt que `(^|[?&])` : couvre aussi une query string nue
+        // (Uri::getQuery() ne porte pas le `?`) et un `key=` précédé d'un
+        // espace ou d'un retour à la ligne, sans toucher `apikey=`/`monkey=`.
+        // Marqueur sans caractère spécial : `Uri::withQuery()` le
+        // percent-encoderait, et le README ne correspondrait plus.
+        return (string) preg_replace('/(?<![A-Za-z0-9_])(key=)[^\s&]+/i', '${1}REDACTED', $message);
+    }
+
+    /**
+     * Same redaction on the handler context. Guzzle copies `curl_getinfo()`
+     * into it, which carries `url` and `redirect_url` — i.e. the token, in
+     * clear, on a surface that `print_r($e)` and `serialize($e)` expose.
+     * Redacting every string value covers those keys without enumerating the
+     * cURL API.
+     *
+     * @param array<mixed> $context
+     *
+     * @return array<mixed>
+     */
+    private static function redactContext(array $context): array
+    {
+        foreach ($context as $key => $value) {
+            if (is_string($value)) {
+                $context[$key] = self::redact($value);
+            }
+        }
+
+        return $context;
     }
 
     /**

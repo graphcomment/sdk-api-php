@@ -122,12 +122,12 @@ final class SdkTest extends TestCase
         ];
     }
 
-    public function testSetDirAcceptsHttpsWhateverTheCase(): void
+    public function testSetDirAcceptsHttpsWhateverTheCaseAndNormalisesIt(): void
     {
         $sdk = new Sdk('pub', 'sec');
         $sdk->setDir('HTTPS://dev.graphcomment.com/api/');
 
-        $this->assertSame('HTTPS://dev.graphcomment.com/api', $sdk->getDir());
+        $this->assertSame('https://dev.graphcomment.com/api', $sdk->getDir());
     }
 
     public function testConnectionFailureMessageDoesNotLeakTheSignedToken(): void
@@ -140,7 +140,7 @@ final class SdkTest extends TestCase
             $this->fail('an unresolvable host must throw');
         } catch (\GuzzleHttp\Exception\ConnectException $e) {
             // Le message est ce que les intégrateurs journalisent.
-            $this->assertStringContainsString('key=<redacted>', $e->getMessage());
+            $this->assertStringContainsString('key=REDACTED', $e->getMessage());
             $this->assertStringNotContainsString('key=eyJ', $e->getMessage());
             // La requête portée par l'exception est aussi assainie.
             $this->assertStringNotContainsString('key=eyJ', (string) $e->getRequest()->getUri());
@@ -148,6 +148,54 @@ final class SdkTest extends TestCase
             $this->assertNull($e->getPrevious());
             // L'hôte et le chemin restent lisibles pour le diagnostic.
             $this->assertStringContainsString('/pub/sso/getUser/pubkey/pub', (string) $e->getRequest()->getUri());
+
+            // Le contexte du handler recopie curl_getinfo() (`url`,
+            // `redirect_url`) : c'est la surface qu'exposent print_r($e) et
+            // serialize($e), et celle vers laquelle la rédaction du message
+            // pousse justement le développeur en quête de diagnostic.
+            foreach ($e->getHandlerContext() as $value) {
+                if (is_string($value)) {
+                    $this->assertStringNotContainsString('key=eyJ', $value);
+                }
+            }
+            $this->assertStringNotContainsString('key=eyJ', print_r($e, true));
+            $this->assertStringNotContainsString('key=eyJ', serialize($e));
+        }
+    }
+
+    /**
+     * @dataProvider unparsableBaseUrls
+     */
+    public function testSetDirRejectsUnparsableBaseUrl(string $dir): void
+    {
+        // Sans ce contrôle, l'URL non parsable ressort plus tard en
+        // MalformedUriException portant l'URL signée entière — hors du
+        // périmètre de rédaction, et hors du contrat @throws GuzzleException.
+        $sdk = new Sdk('pub', 'sec');
+
+        $this->expectException(\InvalidArgumentException::class);
+        $sdk->setDir($dir);
+    }
+
+    public static function unparsableBaseUrls(): array
+    {
+        return [
+            'port non numérique' => ['https://host:notaport/api'],
+            'autorité malformée' => ['https://///api'],
+        ];
+    }
+
+    public function testSetDirDoesNotEchoTheRejectedValueBack(): void
+    {
+        // Une base URL peut porter des identifiants (userinfo) : le message
+        // d'erreur ne doit pas les réafficher.
+        $sdk = new Sdk('pub', 'sec');
+
+        try {
+            $sdk->setDir('http://user:s3cr3t@api.graphcomment.com/api');
+            $this->fail('a non-https base URL must be rejected');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertStringNotContainsString('s3cr3t', $e->getMessage());
         }
     }
 

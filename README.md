@@ -6,7 +6,7 @@ Server-to-server PHP wrapper for the [GraphComment](https://graphcomment.com) AP
 composer require graphcomment/sdk-api-php
 ```
 
-**Requirements:** PHP 8.1+, a GraphComment account with a paid plan, and your site's SSO key pair.
+**Requirements:** PHP 8.1+, Guzzle 7.15.1+ (earlier 7.x releases carry published advisories, one of which silently downgrades an HTTPS proxy connection to cleartext), a GraphComment account with a paid plan, and your site's SSO key pair.
 
 ## Getting your keys
 
@@ -42,7 +42,12 @@ $client->setDir('https://dev.graphcomment.com/api');
 
 ### 3.0.x → 3.1.0 — transport hardening
 
-The signed token is a credential carried in the URL, so v3.1.0 closes three ways it could escape. Only one of them can break existing code: **a non-https base URL is now refused** (`InvalidArgumentException`). If you passed `http://…` to `setDir()`, switch to `https://` — that call was putting a usable credential on the wire in clear text. Redirects are no longer followed, and transport errors no longer carry the token. See "Note on the transport" above.
+The signed token is a credential carried in the URL, so v3.1.0 closes the ways it could escape. Two changes can break existing code:
+
+- **A non-https base URL is now refused** (`InvalidArgumentException`). If you passed `http://…` to `setDir()`, switch to `https://` — that call was putting a usable credential on the wire in clear text, and it went unnoticed because the API answers a redirect to https, so the call still worked.
+- **Guzzle 7.15.1 is now the minimum** (was 7.8).
+
+Redirects are no longer followed and transport errors no longer carry the token — see "Note on the transport" above.
 
 ### 2.x → 3.0.0 — breaking release
 
@@ -70,9 +75,9 @@ base64(json) + ' ' + hex(hmac_sha1(message + ' ' + timestamp, private_key)) + ' 
 
 Because the token is a credential that lives in the URL, the SDK enforces three rules for you (since v3.1.0):
 
-- **HTTPS only** — `setDir()` rejects any non-https base URL, so the token is never sent in clear text.
-- **No redirect following** — a redirect would hand the query string, hence a usable token, to the target host (and an `https` → `http` hop would expose it). Guzzle's built-in credential protection only covers the `Authorization` header, which does not apply to a token carried in the URL. A redirect is therefore returned to you as-is instead of being followed.
-- **Redacted transport errors** — on a network failure, the token is stripped from both the exception message and the request it carries (`?key=<redacted>`), because that message is what ends up in your logs. Host, path and HTTP method are preserved for debugging.
+- **HTTPS only** — `setDir()` rejects any base URL that is not a valid `https://` URL, so the token is never sent in clear text.
+- **No redirect following** — a redirect would hand the query string, hence a usable token, to the target host (and an `https` → `http` hop would expose it). Guzzle's built-in credential protection only covers the `Authorization` header, which does not apply to a token carried in the URL. A `3xx` is therefore returned to you as-is (typically an empty body) instead of being followed.
+- **Redacted transport errors** — on a network failure, the token is stripped from every surface the exception exposes: message, carried request, and handler context (`key=REDACTED`). That covers `$e->getMessage()`, but also `print_r($e, true)` and `serialize($e)` — the handler context copies `curl_getinfo()`, which carries the full URL. Host, path and HTTP method are preserved for debugging.
 
 ## Error handling
 
