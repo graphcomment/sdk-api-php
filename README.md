@@ -108,7 +108,7 @@ Requests the deletion of the user's profile on your site. **The deletion is asyn
 
 ### countComments(string $url, string $uid = ''): string
 
-Returns `{"count": N}` for the thread matching the page `$url` (and optional `$uid`). An unknown thread returns `{"count": 0}`; as of the August 2026 API update, a server-side failure returns HTTP 500 with `{"err": "internal_error"}` instead (this client does not throw on HTTP error statuses — check for the `err` key).
+Returns `{"count": N}` for the thread matching the page `$url` (and optional `$uid`). An unknown thread returns `{"count": 0}`; as of the August 2026 API update, a server-side failure returns HTTP 500 with `{"err": "internal_error"}`, and a call without a usable page identifier (empty `$url` and no `$uid`) returns HTTP 400 with `{"err": "missing_parameter"}` (this client does not throw on HTTP error statuses — check for the `err` key).
 
 ### getThreadJsonLdFormat(string $url, string $uid = '', string $pageId = ''): string
 

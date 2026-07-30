@@ -171,9 +171,12 @@ class Sdk
      * @return string JSON body: {"count": <number>}. An unknown thread comes
      *                back as {"count": 0}. As of the August 2026 API update, a
      *                server-side failure answers HTTP 500 with the body
-     *                {"err": "internal_error"} (earlier deployments answered
-     *                {"count": 0} on failure too). This client does not throw
-     *                on HTTP error statuses — check for the "err" key.
+     *                {"err": "internal_error"}, and a call without a usable
+     *                page identifier (empty $url and no $uid) answers HTTP 400
+     *                with {"err": "missing_parameter"} (earlier deployments
+     *                answered {"count": 0} in every failure case). This client
+     *                does not throw on HTTP error statuses — check for the
+     *                "err" key.
      *
      * @throws GuzzleException on network failure
      * @throws \JsonException  if the payload is not valid UTF-8
