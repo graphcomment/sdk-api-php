@@ -199,6 +199,22 @@ final class SdkTest extends TestCase
         }
     }
 
+    public function testSetDirRejectsCredentialsInTheBaseUrl(): void
+    {
+        // Même doctrine que pour le jeton : ces identifiants survivraient dans
+        // la requête et le contexte portés par une exception (donc dans un
+        // print_r), et l'API n'en demande aucun.
+        $sdk = new Sdk('pub', 'sec');
+
+        try {
+            $sdk->setDir('https://user:s3cr3t@api.graphcomment.com/api');
+            $this->fail('credentials in the base URL must be rejected');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertStringNotContainsString('s3cr3t', $e->getMessage());
+            $this->assertSame('https://api.graphcomment.com/api', $sdk->getDir(), 'la base URL par défaut reste intacte');
+        }
+    }
+
     public function testRedirectIsNotFollowed(): void
     {
         // Une redirection transmettrait la query string — donc le jeton — à

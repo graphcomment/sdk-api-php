@@ -36,7 +36,7 @@ The SDK targets `https://api.graphcomment.com/api` by default. To point at anoth
 $client->setDir('https://dev.graphcomment.com/api');
 ```
 
-`setDir()` requires an **HTTPS** URL and throws an `InvalidArgumentException` otherwise: the signed token travels in the query string, so a plain-http call would put a valid credential on the wire in clear text.
+`setDir()` requires a valid **HTTPS** URL, without credentials in it, and throws an `InvalidArgumentException` otherwise: the signed token travels in the query string, so a plain-http call would put a valid credential on the wire in clear text.
 
 ## Upgrading
 
@@ -75,7 +75,7 @@ base64(json) + ' ' + hex(hmac_sha1(message + ' ' + timestamp, private_key)) + ' 
 
 Because the token is a credential that lives in the URL, the SDK enforces three rules for you (since v3.1.0):
 
-- **HTTPS only** — `setDir()` rejects any base URL that is not a valid `https://` URL, so the token is never sent in clear text.
+- **HTTPS only** — `setDir()` rejects any base URL that is not a valid `https://` URL, so the token is never sent in clear text. Credentials embedded in that URL (`https://user:pass@host`) are rejected too: the API never asks for them, and they would survive in the request carried by an exception.
 - **No redirect following** — a redirect would hand the query string, hence a usable token, to the target host (and an `https` → `http` hop would expose it). Guzzle's built-in credential protection only covers the `Authorization` header, which does not apply to a token carried in the URL. A `3xx` is therefore returned to you as-is (typically an empty body) instead of being followed.
 - **Redacted transport errors** — on a network failure, the token is stripped from every surface the exception exposes: message, carried request, and handler context (`key=REDACTED`). That covers `$e->getMessage()`, but also `print_r($e, true)` and `serialize($e)` — the handler context copies `curl_getinfo()`, which carries the full URL. Host, path and HTTP method are preserved for debugging.
 

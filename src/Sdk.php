@@ -87,6 +87,13 @@ class Sdk
             );
         }
 
+        if ($uri->getUserInfo() !== '') {
+            // The API never asks for URL credentials, and they would survive
+            // in the request and handler context carried by an exception —
+            // i.e. in print_r($e). Same doctrine as the token itself.
+            throw new \InvalidArgumentException('The GraphComment API base URL must not carry credentials.');
+        }
+
         $this->dir = (string) $uri;
     }
 
